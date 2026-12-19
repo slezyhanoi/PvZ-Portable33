@@ -46,6 +46,11 @@
 #include "../PvzpLib/PvzpParticle.h"
 #include <algorithm>
 #include <iterator>
+#include <map>
+#include <string>
+#include <cstdio>
+#include "../PvzpLib/ReanimAtlas.h"
+#include "graphics/GLImage.h"
 #include "graphics/Graphics.h"
 
 constexpr const int ZOMBIE_START_RANDOM_OFFSET = 40;
@@ -142,6 +147,89 @@ const ZombieDefinition& GetZombieDefinition(ZombieType theZombieType)
 Zombie::Zombie()
 {
 }
+
+
+// ===================== Random zombie skins =====================
+// Skins live in "skins/1" ... "skins/6" next to the game's exe.
+// Every file is named after the track of Zombie.reanim it replaces: "skins/3/Zombie_body.png".
+// A missing file simply keeps the original part. Tracks list: zombie_tracks.txt (made on first spawn).
+static const int ZOMBIE_SKIN_COUNT = 6;
+
+static Image* LoadZombieSkinImage(LawnApp* theApp, int theSkin, const char* theTrackName)
+{
+	static std::map<std::string, Image*> aCache;
+	std::string aPath = "skins/" + std::to_string(theSkin) + "/" + theTrackName + ".png";
+	auto anIter = aCache.find(aPath);
+	if (anIter != aCache.end())
+		return anIter->second;
+
+	Image* anImage = theApp->GetImage(aPath);  // nullptr if the file does not exist
+	aCache[aPath] = anImage;
+	return anImage;
+}
+
+static void DumpZombieTrackList(Reanimation* theReanim)
+{
+	static bool aDone = false;
+	if (aDone)
+		return;
+	aDone = true;
+
+	FILE* aFile = fopen("zombie_tracks.txt", "w");
+	if (aFile == nullptr)
+		return;
+
+	fprintf(aFile, "Track name : original image size (name your PNG exactly like the track)\n");
+	ReanimatorDefinition* aDef = theReanim->mDefinition;
+	for (int i = 0; i < aDef->mTracks.count; i++)
+	{
+		const ReanimatorTrack& aTrack = aDef->mTracks.tracks[i];
+		int aWidth = 0, aHeight = 0;
+		for (int f = 0; f < aTrack.mTransforms.count; f++)
+		{
+			Image* anImage = aTrack.mTransforms.mTransforms[f].mImage;
+			if (anImage == nullptr)
+				continue;
+			if (aDef->mReanimAtlas != nullptr)
+			{
+				ReanimAtlasImage* anAtlasImage = aDef->mReanimAtlas->GetEncodedReanimAtlas(anImage);
+				if (anAtlasImage != nullptr)
+				{
+					aWidth = anAtlasImage->mWidth;
+					aHeight = anAtlasImage->mHeight;
+				}
+			}
+			else
+			{
+				aWidth = anImage->GetWidth();
+				aHeight = anImage->GetHeight();
+			}
+			break;
+		}
+		if (aWidth > 0)
+			fprintf(aFile, "%s : %dx%d\n", aTrack.mName, aWidth, aHeight);
+	}
+	fclose(aFile);
+}
+
+static void ApplyRandomZombieSkin(Zombie* theZombie)
+{
+	Reanimation* aReanim = theZombie->mApp->ReanimationTryToGet(theZombie->mBodyReanimID);
+	if (aReanim == nullptr)
+		return;
+
+	DumpZombieTrackList(aReanim);
+
+	int aSkin = Rand(ZOMBIE_SKIN_COUNT) + 1;
+	ReanimatorDefinition* aDef = aReanim->mDefinition;
+	for (int i = 0; i < aDef->mTracks.count; i++)
+	{
+		Image* anImage = LoadZombieSkinImage(theZombie->mApp, aSkin, aDef->mTracks.tracks[i].mName);
+		if (anImage != nullptr)
+			aReanim->mTrackInstances[i].mImageOverride = anImage;
+	}
+}
+// ===============================================================
 
 void Zombie::ZombieInitialize(int theRow, ZombieType theType, bool theVariant, Zombie* theParentZombie, int theFromWave)
 {
@@ -252,6 +340,7 @@ void Zombie::ZombieInitialize(int theRow, ZombieType theType, bool theVariant, Z
 	{
 	case ZombieType::ZOMBIE_NORMAL:
 		LoadPlainZombieReanim();
+		ApplyRandomZombieSkin(this);
 		break;
 
 	case ZombieType::ZOMBIE_DUCKY_TUBE:
